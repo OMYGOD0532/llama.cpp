@@ -6,8 +6,9 @@ on:
   workflow_dispatch:        # 支持手动触发
 
 env:
-  ACR_REGISTRY: crpi-5ob1x4voffdzv7if.cn-qingdao.personal.cr.aliyuncs.com
-  ACR_NAMESPACE: hoho-docker-hub
+  # 统一从这里读取 Secrets
+  ACR_REGISTRY: ${{ secrets.ALIYUN_REGISTRY }}
+  ACR_NAMESPACE: ${{ secrets.ALIYUN_NAMESPACE }}
   UPSTREAM_ORG: ggml-org
   UPSTREAM_IMAGE: llama.cpp
   TAG_PREFIX: server-cuda-b   # 带构建号的 CUDA 12 标签前缀
@@ -58,9 +59,9 @@ jobs:
       - name: Login to Aliyun ACR
         uses: docker/login-action@v3
         with:
-          registry: ${{ secrets.ACR_REGISTRY }}
-          username: ${{ secrets.ACR_USERNAME }}
-          password: ${{ secrets.ACR_PASSWORD }}
+          registry: ${{ secrets.ALIYUN_REGISTRY }}
+          username: ${{ secrets.ALIYUN_USERNAME }}
+          password: ${{ secrets.ALIYUN_PASSWORD }}
 
       - name: Pull, retag and push (versioned + floating)
         run: |
