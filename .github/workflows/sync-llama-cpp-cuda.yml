@@ -1,0 +1,88 @@
+name: Sync llama.cpp CUDA 12 (latest build) to ACR
+
+on:
+  schedule:
+    - cron: '0 3 * * *'   # 每天 UTC 03:00 自动同步
+  workflow_dispatch:        # 支持手动触发
+
+env:
+  ACR_REGISTRY: crpi-5ob1x4voffdzv7if.cn-qingdao.personal.cr.aliyuncs.com
+  ACR_NAMESPACE: hoho-docker-hub
+  UPSTREAM_ORG: ggml-org
+  UPSTREAM_IMAGE: llama.cpp
+  TAG_PREFIX: server-cuda-b   # 带构建号的 CUDA 12 标签前缀
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read          # 需要读取 GHCR 包信息的权限
+
+    steps:
+      - name: Discover latest CUDA 12 build tag
+        id: discover
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          echo "Fetching package versions from GitHub API..."
+          RESPONSE=$(curl -sSL \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/orgs/${UPSTREAM_ORG}/packages/container/${UPSTREAM_IMAGE}/versions?per_page=100")
+
+          # 提取所有匹配 TAG_PREFIX 的标签，排序后取最大构建号
+          LATEST_TAG=$(echo "${RESPONSE}" \
+            | jq -r '.[].metadata.container.tags[]?' \
+            | grep "^${TAG_PREFIX}[0-9]\+$" \
+            | sort -V \
+            | tail -n 1)
+
+          if [ -z "${LATEST_TAG}" ]; then
+            echo "❌ 未能发现匹配的 CUDA 12 标签，请检查 API 响应或标签前缀。"
+            echo "API Response (first 500 chars): ${RESPONSE:0:500}"
+            exit 1
+          fi
+
+          BUILD_NUMBER="${LATEST_TAG#${TAG_PREFIX}}"
+          echo "✅ 发现最新 CUDA 12 构建标签: ${LATEST_TAG} (build ${BUILD_NUMBER})"
+          echo "latest_tag=${LATEST_TAG}" >> "$GITHUB_OUTPUT"
+          echo "build_number=${BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Aliyun ACR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ secrets.ACR_REGISTRY }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+
+      - name: Pull, retag and push (versioned + floating)
+        run: |
+          set -euo pipefail
+          SOURCE_BASE="ghcr.io/${UPSTREAM_ORG}/${UPSTREAM_IMAGE}"
+          TARGET_BASE="${ACR_REGISTRY}/${ACR_NAMESPACE}/llamacpp"
+          VERSIONED_TAG="${{ steps.discover.outputs.latest_tag }}"
+          BUILD_NUMBER="${{ steps.discover.outputs.build_number }}"
+
+          echo "Pulling ${SOURCE_BASE}:${VERSIONED_TAG} ..."
+          docker pull "${SOURCE_BASE}:${VERSIONED_TAG}"
+
+          # 1. 推送带构建号的精确版本标签（用于锁定版本）
+          TARGET_VERSIONED="${TARGET_BASE}:${VERSIONED_TAG}"
+          echo "Tagging -> ${TARGET_VERSIONED}"
+          docker tag "${SOURCE_BASE}:${VERSIONED_TAG}" "${TARGET_VERSIONED}"
+          docker push "${TARGET_VERSIONED}"
+
+          # 2. 推送浮动的 server-cuda 标签（方便直接拉取“最新”）
+          TARGET_FLOATING="${TARGET_BASE}:server-cuda"
+          echo "Tagging -> ${TARGET_FLOATING}"
+          docker tag "${SOURCE_BASE}:${VERSIONED_TAG}" "${TARGET_FLOATING}"
+          docker push "${TARGET_FLOATING}"
+
+          echo "✅ 同步完成: ${TARGET_VERSIONED} 和 ${TARGET_FLOATING}"
