@@ -2,7 +2,7 @@ name: Sync llama.cpp (server-cuda12) to Aliyun ACR
 
 on:
   schedule:
-    - cron: '0 */4 * * *'   # 每隔 4 小时触发一次 (UTC 时间)
+    - cron: '0 */6 * * *'   # 每隔 6 小时触发一次 (UTC 时间)
   workflow_dispatch:        # 支持手动触发
 
 env:
